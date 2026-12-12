@@ -87,3 +87,12 @@ python scripts\plot_model_comparison.py
 Every fold uses one unseen test subject and a different validation subject for
 early stopping. Channel normalization is calculated from training subjects only.
 Fold models and metrics are stored under `artifacts/eegnet/`.
+
+## Frozen LaBraM LOSO benchmark
+
+The fair frozen-encoder LaBraM workflow evaluates O1, O1/O2, and
+C3/C4/O1/O2 with one held-out test subject and a separate validation subject
+for threshold selection in every fold. It saves fold metrics, window-level
+probabilities, majority-class results, bootstrap confidence intervals, and
+paired Wilcoxon tests. Colab preparation and execution instructions are in
+[`LABRAM_FROZEN_LOSO_GUIDE.md`](LABRAM_FROZEN_LOSO_GUIDE.md).

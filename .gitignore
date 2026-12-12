@@ -10,3 +10,13 @@
 /data/*
 !/data/README.md
 /artifacts/
+
+# Large experiment outputs stay outside Git; commit only curated summaries.
+*.zip
+*.tar
+*.pt
+/tmp/
+/results/*
+!/results/README.md
+!/results/portable_summaries/
+!/results/portable_summaries/**

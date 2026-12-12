@@ -146,12 +146,21 @@ def valid_embedding_output(path: Path, subject: str, configuration: str) -> bool
         with np.load(path, allow_pickle=False) as data:
             embeddings = data["X"]
             labels = data["y"]
+            raw_labels = data["raw_labels"]
+            quality_flags = data["quality_flags"]
+            starts = data["start_seconds"]
+            channels = tuple(str(value) for value in data["channels"])
             return bool(
                 embeddings.ndim == 2
                 and embeddings.shape == (labels.size, 200)
+                and raw_labels.shape == labels.shape
+                and quality_flags.shape == labels.shape
+                and starts.shape == labels.shape
                 and str(data["subject_id"]) == subject
                 and str(data["configuration"]) == configuration
+                and channels == CHANNEL_CONFIGURATIONS[configuration]
                 and np.isfinite(embeddings).all()
+                and np.isfinite(starts).all()
             )
     except (OSError, ValueError, KeyError):
         return False
