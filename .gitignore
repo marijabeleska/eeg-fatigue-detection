@@ -20,3 +20,4 @@
 !/results/README.md
 !/results/portable_summaries/
 !/results/portable_summaries/**
+!/results/fair_loso_5val_50subjects/**
