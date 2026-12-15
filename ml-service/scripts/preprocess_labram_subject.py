@@ -50,12 +50,21 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def paths(subject: str, output_root: Path) -> tuple[Path, Path, Path, Path]:
+def paths(
+    subject: str,
+    output_root: Path,
+    channel_count: int,
+    window_seconds: float,
+    sampling_rate: float,
+) -> tuple[Path, Path, Path, Path]:
     raw_dir = REPOSITORY_ROOT / "data" / "raw" / f"participant_{subject}"
     eeg_path = raw_dir / f"MPDDF_raw_{subject}_EEG.edf"
     annotation_path = raw_dir / f"MPDDF_raw_{subject}_Annotation.txt"
     output_dir = output_root / f"participant_{subject}"
-    stem = "eeg_windows_4ch_5s_200hz_uv"
+    stem = (
+        f"eeg_windows_{channel_count}ch_{window_seconds:g}s_"
+        f"{sampling_rate:g}hz_uv"
+    )
     return (
         eeg_path,
         annotation_path,
@@ -126,7 +135,11 @@ def main() -> None:
         raise ValueError("Window must contain a whole number of 200-sample LaBraM patches")
 
     eeg_path, annotation_path, npz_path, metadata_path = paths(
-        args.subject, args.output_root
+        args.subject,
+        args.output_root,
+        len(args.channels),
+        args.window_seconds,
+        args.target_sfreq,
     )
     if not eeg_path.is_file():
         raise FileNotFoundError(f"EEG file not found: {eeg_path}")

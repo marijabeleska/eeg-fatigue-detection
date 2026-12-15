@@ -23,16 +23,18 @@ from evaluation_protocol import (
     select_validation_threshold,
     summarize_metric_rows,
 )
+from mpd_montages import (
+    COMMON_CHANNEL_CONFIGURATIONS,
+    MPD_CHANNEL_CONFIGURATIONS,
+)
 from train_eegnet import EEGNet, EEGWindowDataset
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PROTOCOL_VERSION = "mpd-df-loso-5validation-threshold-v2"
-CHANNEL_CONFIGURATIONS: dict[str, tuple[str, ...]] = {
-    "O1": ("O1",),
-    "O1-O2": ("O1", "O2"),
-    "C3-C4-O1-O2": ("C3", "C4", "O1", "O2"),
-}
+# Backwards-compatible export used by the Figshare and cross-dataset runners.
+# Those datasets share only the original 1/2/4-channel configurations.
+CHANNEL_CONFIGURATIONS = COMMON_CHANNEL_CONFIGURATIONS
 
 
 def parse_args() -> argparse.Namespace:
@@ -57,7 +59,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--configuration",
-        choices=tuple(CHANNEL_CONFIGURATIONS),
+        choices=tuple(MPD_CHANNEL_CONFIGURATIONS),
         required=True,
     )
     parser.add_argument("--test-subjects", nargs="+")
@@ -101,6 +103,7 @@ def parse_subject_list(value: object) -> list[str]:
 def load_windows(
     data_root: Path,
     subject_ids: Sequence[str],
+    filename: str = "eeg_windows_4ch_5s.npz",
 ) -> dict[str, object]:
     window_blocks: list[np.ndarray] = []
     label_blocks: list[np.ndarray] = []
@@ -111,7 +114,7 @@ def load_windows(
     expected_channels: list[str] | None = None
     expected_sampling_rate: float | None = None
     for subject in subject_ids:
-        path = data_root / f"participant_{subject}" / "eeg_windows_4ch_5s.npz"
+        path = data_root / f"participant_{subject}" / filename
         if not path.is_file():
             raise FileNotFoundError(path)
         with np.load(path, allow_pickle=False) as data:
@@ -453,7 +456,12 @@ def main() -> None:
         if int(split["n_validation_subjects"]) != 5:
             raise ValueError("Expected 5 validation subjects in every fold")
     all_subjects = sorted(str(split["test_subject"]) for split in splits)
-    dataset = load_windows(args.data_root, all_subjects)
+    source_filename = (
+        "eeg_windows_16ch_5s.npz"
+        if args.configuration == "MPD-16CH"
+        else "eeg_windows_4ch_5s.npz"
+    )
+    dataset = load_windows(args.data_root, all_subjects, source_filename)
     source_windows = np.asarray(dataset["windows"])
     labels = np.asarray(dataset["labels"])
     raw_labels = np.asarray(dataset["raw_labels"])
@@ -464,7 +472,7 @@ def main() -> None:
     available_mask = np.ones(labels.size, dtype=bool)
     if args.quality == "good":
         available_mask &= ~quality_flags
-    selected_channels = CHANNEL_CONFIGURATIONS[args.configuration]
+    selected_channels = MPD_CHANNEL_CONFIGURATIONS[args.configuration]
     missing = [channel for channel in selected_channels if channel not in source_channels]
     if missing:
         raise ValueError(f"Channels missing from processed data: {missing}")

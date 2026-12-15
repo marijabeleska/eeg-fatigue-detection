@@ -1,6 +1,6 @@
 # EEG fatigue detection — complete project handoff
 
-Последно ажурирање: 12 декември 2026.
+Последно ажурирање: 14 декември 2026.
 
 ## 1. Цел и приказна на трудот
 
@@ -23,11 +23,19 @@
 - Sensitivity analysis без subject 08, кој има само 4 fatigue windows.
 - Втор dataset: прво ист benchmark, потоа transfer MPD-DF → second dataset и обратно.
 - Error analysis по severity нивоа 1–4.
+- За Figshare, Alert RT се пресметува одделно за секоја recording session;
+  transition trials се исклучуваат.
+- BA, AUC, F1, sensitivity и specificity се известуваат по fold само врз
+  идентичниот фиксиран подсклоп test subjects што ги имаат двете класи.
 
 ## 3. MPD-DF dataset и preprocessing
 
 - 50 испитаници; 72,524 EEG windows.
-- Достапни канали: `C3`, `C4`, `O1`, `O2`.
+- Сите 50 EDF фајлови имаат идентичен распоред од 32 EEG канали на 500 Hz.
+  Главниот завршен benchmark досега користи `C3`, `C4`, `O1`, `O2`.
+- Предефинираната expanded конфигурација `MPD-16CH` е:
+  `Fp1,Fp2,F7,F3,Fz,F4,F8,T7,C3,C4,T8,P3,Pz,P4,O1,O2`.
+  Таа е дополнителен computational upper bound, не full-32 result.
 - Binary target: `0=alert`, `1=fatigue`; `raw_labels` ги чува оригиналните 0–4 severity нивоа.
 - EEGNet input: `eeg_windows_4ch_5s.npz`, 5 s, 128 Hz, volts, 0.5–40 Hz.
 - LaBraM input: `eeg_windows_4ch_5s_200hz_uv.npz`, 5 s, 200 Hz, microvolts, 0.1–75 Hz и 50 Hz notch; 1000 samples/window.
@@ -52,6 +60,7 @@ Channel configurations:
 - `O1` — 1 канал;
 - `O1-O2` — 2 канали;
 - `C3-C4-O1-O2` — 4 канали.
+- `MPD-16CH` — дополнителна MPD-DF-only анализа; исти labels, windows и splits.
 
 Статистичка единица е subject, не window. За 3-seed резултат прво се просечува метриката на трите seeds за истиот test subject, па врз 50 subject вредности се пресметуваат mean и bootstrap 95% CI. Paired Wilcoxon исто се прави врз matched subject резултати.
 
@@ -123,6 +132,12 @@ Kaggle bundle: `artifacts/kaggle/labram_finetune_loso_kaggle_bundle.tar`; при
 ## 8. Втор dataset, SEED-VIG и cross-dataset transfer
 
 Dataset од `https://doi.org/10.6084/m9.figshare.6427334.v5` не е SEED-VIG. Тој е multi-channel sustained-attention driving EEG dataset: 27 subjects, 62 sessions, околу 82 часа, 32 EEG канали, 500 Hz, EEGLAB `.set/.fdt`, околу 19.4 GB compressed / 36.4 GB unpacked. Има заеднички канали `C3/C4/O1/O2`.
+
+Финалното label правило е session-relative: за секоја сесија `ART` е 5-тиот
+перцентил на valid local RT; alert бара local и 90-second global RT да се под
+`1.5×ART`, fatigue бара двата да се над `2.5×ART`, а transition случаите се
+исклучуваат. Primary Figshare metrics се пресметуваат на истите 19/27 subjects
+со двете класи. За MPD-DF истиот both-class reporting rule дава 47/50 subjects.
 
 Кога download-от ќе заврши:
 

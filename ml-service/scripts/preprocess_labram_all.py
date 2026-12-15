@@ -25,6 +25,12 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=REPOSITORY_ROOT / "data" / "labram_processed",
     )
+    parser.add_argument(
+        "--channels",
+        nargs="+",
+        default=["C3", "C4", "O1", "O2"],
+        help="Ordered EDF channels to preprocess.",
+    )
     parser.add_argument("--overwrite", action="store_true")
     return parser.parse_args()
 
@@ -50,6 +56,8 @@ def main() -> None:
             subject,
             "--output-root",
             str(args.output_root),
+            "--channels",
+            *args.channels,
         ]
         if args.overwrite:
             command.append("--overwrite")

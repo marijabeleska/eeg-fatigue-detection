@@ -27,6 +27,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--results-root", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--seeds", nargs="+", type=int, default=[42, 123, 2026])
+    parser.add_argument(
+        "--configurations",
+        nargs="+",
+        default=["O1", "O1-O2", "C3-C4-O1-O2"],
+    )
     parser.add_argument("--bootstrap-resamples", type=int, default=10_000)
     parser.add_argument("--bootstrap-seed", type=int, default=42)
     return parser.parse_args()
@@ -202,7 +207,7 @@ def main() -> None:
     if args.bootstrap_resamples < 0:
         raise ValueError("Bootstrap resamples cannot be negative")
 
-    configurations = ["O1", "O1-O2", "C3-C4-O1-O2"]
+    configurations = args.configurations
     all_subject_rows: list[dict[str, object]] = []
     summaries: list[dict[str, object]] = []
     for configuration in configurations:

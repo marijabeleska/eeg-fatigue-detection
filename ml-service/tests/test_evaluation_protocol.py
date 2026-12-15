@@ -13,9 +13,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 from evaluation_protocol import (  # noqa: E402
     bootstrap_mean_ci,
+    both_class_metric_rows,
     calculate_metrics,
     choose_validation_group,
     choose_validation_subject,
+    metric_row_has_both_classes,
     rank_biserial_effect,
     select_validation_threshold,
 )
@@ -107,6 +109,18 @@ class EvaluationProtocolTests(unittest.TestCase):
         self.assertTrue(math.isnan(float(metrics["specificity"])))
         self.assertTrue(math.isnan(float(metrics["roc_auc"])))
         self.assertEqual(metrics["sensitivity_recall"], 1.0)
+
+    def test_common_metric_cohort_requires_both_classes(self) -> None:
+        two_class = {"tn": 4, "fp": 1, "fn": 2, "tp": 3}
+        alert_only = {"tn": 4, "fp": 1, "fn": 0, "tp": 0}
+        fatigue_only = {"tn": 0, "fp": 0, "fn": 2, "tp": 3}
+        self.assertTrue(metric_row_has_both_classes(two_class))
+        self.assertFalse(metric_row_has_both_classes(alert_only))
+        self.assertFalse(metric_row_has_both_classes(fatigue_only))
+        self.assertEqual(
+            both_class_metric_rows([two_class, alert_only, fatigue_only]),
+            [two_class],
+        )
 
     def test_bootstrap_is_reproducible(self) -> None:
         first = bootstrap_mean_ci([0.5, 0.6, 0.7], resamples=500, seed=7)

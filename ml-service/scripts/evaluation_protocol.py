@@ -32,6 +32,26 @@ METRIC_NAMES = (
 )
 
 
+def metric_row_has_both_classes(row: Mapping[str, object]) -> bool:
+    """Return whether a per-subject metric row contains both target classes.
+
+    Confusion-matrix counts are used so the rule works for rows loaded from CSV
+    as well as rows produced in memory. Class 0 is alert and class 1 is fatigue.
+    """
+
+    alert = int(row["tn"]) + int(row["fp"])
+    fatigue = int(row["fn"]) + int(row["tp"])
+    return alert > 0 and fatigue > 0
+
+
+def both_class_metric_rows(
+    rows: Sequence[Mapping[str, object]],
+) -> list[Mapping[str, object]]:
+    """Filter per-subject rows to the common two-class evaluation cohort."""
+
+    return [row for row in rows if metric_row_has_both_classes(row)]
+
+
 def choose_validation_subject(
     subject_counts: Mapping[str, tuple[int, int]],
     test_subject: str,

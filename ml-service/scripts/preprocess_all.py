@@ -19,6 +19,12 @@ def parse_args() -> argparse.Namespace:
         default=[f"{number:02d}" for number in range(1, 11)],
         help="Subject IDs, for example: 01 02 03",
     )
+    parser.add_argument(
+        "--channels",
+        nargs="+",
+        default=["C3", "C4", "O1", "O2"],
+        help="Ordered EDF channels to preprocess.",
+    )
     return parser.parse_args()
 
 
@@ -32,7 +38,14 @@ def main() -> None:
             flush=True,
         )
         result = subprocess.run(
-            [sys.executable, str(SCRIPT_DIR / "preprocess_subject.py"), "--subject", subject],
+            [
+                sys.executable,
+                str(SCRIPT_DIR / "preprocess_subject.py"),
+                "--subject",
+                subject,
+                "--channels",
+                *args.channels,
+            ],
             check=False,
         )
         if result.returncode != 0:

@@ -23,16 +23,23 @@ from evaluation_protocol import (
     select_validation_threshold,
     summarize_metric_rows,
 )
+from mpd_montages import (
+    COMMON_CHANNEL_CONFIGURATIONS,
+    LABRAM_POSITION_INDEX,
+    MPD_CHANNEL_CONFIGURATIONS,
+)
 
 
 GROUPED_CV_PROTOCOL = "mpd-df-5fold-5validation-threshold-v1"
 LOSO_PROTOCOL = "mpd-df-loso-5validation-threshold-v2"
-SUPPORTED_PROTOCOLS = {GROUPED_CV_PROTOCOL, LOSO_PROTOCOL}
-CHANNEL_CONFIGURATIONS: dict[str, tuple[str, ...]] = {
-    "O1-O2": ("O1", "O2"),
-    "C3-C4-O1-O2": ("C3", "C4", "O1", "O2"),
+FIGSHARE_LOSO_PROTOCOL = "figshare-driving-loso-5validation-threshold-v1"
+SUPPORTED_PROTOCOLS = {
+    GROUPED_CV_PROTOCOL,
+    LOSO_PROTOCOL,
+    FIGSHARE_LOSO_PROTOCOL,
 }
-LABRAM_POSITION_INDEX = {"C3": 40, "C4": 44, "O1": 81, "O2": 83}
+# Backwards-compatible export used by Figshare and cross-dataset runners.
+CHANNEL_CONFIGURATIONS = COMMON_CHANNEL_CONFIGURATIONS
 
 
 class WindowDataset(Dataset):
@@ -63,7 +70,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument(
         "--configuration",
-        choices=tuple(CHANNEL_CONFIGURATIONS),
+        choices=tuple(MPD_CHANNEL_CONFIGURATIONS),
         default="O1-O2",
     )
     parser.add_argument("--folds", nargs="+", type=int)
@@ -80,6 +87,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--keep-last-checkpoint", action="store_true")
+    parser.add_argument(
+        "--discard-best-checkpoint",
+        action="store_true",
+        help=(
+            "Delete the large best-model checkpoint after predictions and metrics "
+            "are safely written. Useful for multi-fold Kaggle benchmarks."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -191,12 +206,17 @@ def load_model(
     return model, len(matched), len(encoder_keys)
 
 
-def load_dataset(
+def load_mpd_dataset(
     data_root: Path,
     subjects: Sequence[str],
     configuration: str,
 ) -> dict[str, np.ndarray]:
-    selected_channels = CHANNEL_CONFIGURATIONS[configuration]
+    selected_channels = MPD_CHANNEL_CONFIGURATIONS[configuration]
+    filename = (
+        "eeg_windows_16ch_5s_200hz_uv.npz"
+        if configuration == "MPD-16CH"
+        else "eeg_windows_4ch_5s_200hz_uv.npz"
+    )
     windows: list[np.ndarray] = []
     labels: list[np.ndarray] = []
     raw_labels: list[np.ndarray] = []
@@ -207,7 +227,7 @@ def load_dataset(
         path = (
             data_root
             / f"participant_{subject}"
-            / "eeg_windows_4ch_5s_200hz_uv.npz"
+            / filename
         )
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -238,6 +258,127 @@ def load_dataset(
         "start_seconds": np.concatenate(starts),
         "subjects": np.concatenate(subject_blocks),
     }
+
+
+def load_figshare_dataset(
+    data_root: Path,
+    subjects: Sequence[str],
+    configuration: str,
+) -> dict[str, np.ndarray]:
+    if configuration not in COMMON_CHANNEL_CONFIGURATIONS:
+        raise ValueError(
+            f"Configuration {configuration} is MPD-DF-only and cannot be used "
+            "with the Figshare LOSO protocol"
+        )
+    selected_channels = COMMON_CHANNEL_CONFIGURATIONS[configuration]
+    blocks: dict[str, list[np.ndarray]] = {
+        name: []
+        for name in (
+            "windows",
+            "labels",
+            "quality_flags",
+            "start_seconds",
+            "deviation_onset_seconds",
+            "local_rt_seconds",
+            "global_rt_seconds",
+            "alert_rt_seconds",
+            "subjects",
+            "sessions",
+        )
+    }
+    session_count = 0
+    for subject in subjects:
+        paths = sorted((data_root / f"subject_{subject}").glob("*.npz"))
+        if not paths:
+            raise FileNotFoundError(
+                f"No Figshare LaBraM sessions for subject {subject}: {data_root}"
+            )
+        for path in paths:
+            with np.load(path, allow_pickle=False) as data:
+                available_channels = [str(value) for value in data["channels"]]
+                indices = [
+                    available_channels.index(channel)
+                    for channel in selected_channels
+                ]
+                x = data["X"][:, indices, :].astype(np.float32, copy=True)
+                y = data["y"].astype(np.int8, copy=True)
+                quality = data["quality_flags"].astype(np.int8, copy=True)
+                start = data["start_seconds"].astype(np.float64, copy=True)
+                deviation = data["deviation_onsets"].astype(
+                    np.float64, copy=True
+                )
+                local_rt = data["local_rt"].astype(np.float64, copy=True)
+                global_rt = data["global_rt"].astype(np.float64, copy=True)
+                alert_rt = data["alert_rt"].astype(np.float64, copy=True)
+                file_subject = str(data["subject_id"])
+                session = str(data["session_id"])
+                if file_subject != subject:
+                    raise ValueError(
+                        f"Subject metadata mismatch in {path}: {file_subject}"
+                    )
+                if (
+                    not np.isclose(float(data["sampling_rate"]), 200.0)
+                    or str(data["unit"]) != "uV"
+                    or str(data["profile"]) != "labram"
+                ):
+                    raise ValueError(
+                        f"Unexpected Figshare LaBraM profile: {path}"
+                    )
+                if x.shape[-1] != 1000:
+                    raise ValueError(
+                        f"Expected 1000 samples per window: {path}"
+                    )
+            x = (x / 100.0).reshape(
+                x.shape[0], len(selected_channels), 5, 200
+            )
+            blocks["windows"].append(x)
+            blocks["labels"].append(y)
+            blocks["quality_flags"].append(quality)
+            blocks["start_seconds"].append(start)
+            blocks["deviation_onset_seconds"].append(deviation)
+            blocks["local_rt_seconds"].append(local_rt)
+            blocks["global_rt_seconds"].append(global_rt)
+            blocks["alert_rt_seconds"].append(alert_rt)
+            blocks["subjects"].append(
+                np.full(y.size, subject, dtype="U2")
+            )
+            blocks["sessions"].append(
+                np.full(y.size, session, dtype="U32")
+            )
+            session_count += 1
+    if session_count != 62:
+        raise ValueError(
+            f"Expected 62 Figshare sessions, found {session_count}"
+        )
+    dataset = {name: np.concatenate(values) for name, values in blocks.items()}
+    if dataset["labels"].size != 8_582:
+        raise ValueError(
+            f"Expected 8,582 Figshare windows, found {dataset['labels'].size}"
+        )
+    return dataset
+
+
+def load_dataset(
+    data_root: Path,
+    subjects: Sequence[str],
+    configuration: str,
+    protocol_version: str = LOSO_PROTOCOL,
+) -> dict[str, np.ndarray]:
+    if protocol_version == FIGSHARE_LOSO_PROTOCOL:
+        return load_figshare_dataset(data_root, subjects, configuration)
+    return load_mpd_dataset(data_root, subjects, configuration)
+
+
+def channels_for_protocol(
+    protocol_version: str, configuration: str
+) -> tuple[str, ...]:
+    if protocol_version == FIGSHARE_LOSO_PROTOCOL:
+        if configuration not in COMMON_CHANNEL_CONFIGURATIONS:
+            raise ValueError(
+                f"Configuration {configuration} is not available for Figshare"
+            )
+        return COMMON_CHANNEL_CONFIGURATIONS[configuration]
+    return MPD_CHANNEL_CONFIGURATIONS[configuration]
 
 
 def make_loader(
@@ -322,17 +463,34 @@ def save_predictions(
     predictions = (probabilities >= threshold).astype(np.int8)
     rows = []
     for position, source_index in enumerate(indices):
-        rows.append(
-            {
-                **metadata,
-                "start_seconds": float(dataset["start_seconds"][source_index]),
-                "quality_flag": int(dataset["quality_flags"][source_index]),
-                "label": int(dataset["labels"][source_index]),
-                "raw_label": int(dataset["raw_labels"][source_index]),
-                "probability_fatigue": float(probabilities[position]),
-                "prediction": int(predictions[position]),
-            }
-        )
+        row: dict[str, object] = {
+            **metadata,
+            "start_seconds": float(dataset["start_seconds"][source_index]),
+            "quality_flag": int(dataset["quality_flags"][source_index]),
+            "label": int(dataset["labels"][source_index]),
+            "probability_fatigue": float(probabilities[position]),
+            "prediction": int(predictions[position]),
+        }
+        optional_fields = {
+            "raw_label": "raw_labels",
+            "session_id": "sessions",
+            "deviation_onset_seconds": "deviation_onset_seconds",
+            "local_rt_seconds": "local_rt_seconds",
+            "global_rt_seconds": "global_rt_seconds",
+            "alert_rt_seconds": "alert_rt_seconds",
+        }
+        for output_name, dataset_name in optional_fields.items():
+            if dataset_name not in dataset:
+                continue
+            value = dataset[dataset_name][source_index]
+            row[output_name] = (
+                str(value)
+                if dataset_name == "sessions"
+                else float(value)
+                if dataset_name.endswith("_seconds")
+                else int(value)
+            )
+        rows.append(row)
     atomic_write_csv(path, rows)
 
 
@@ -344,7 +502,7 @@ def train_fold(
 ) -> list[dict[str, object]]:
     fold = int(split["fold"])
     configuration = args.configuration
-    channels = CHANNEL_CONFIGURATIONS[configuration]
+    channels = channels_for_protocol(args.protocol_version, configuration)
     input_chans = [0, *[LABRAM_POSITION_INDEX[channel] for channel in channels]]
     training_subjects = parse_subjects(split["training_subjects"])
     validation_subjects = parse_subjects(split["validation_subjects"])
@@ -580,6 +738,8 @@ def train_fold(
     atomic_write_csv(metrics_path, metric_rows)
     if last_path.exists() and not args.keep_last_checkpoint:
         last_path.unlink()
+    if best_path.exists() and args.discard_best_checkpoint:
+        best_path.unlink()
     print(
         f"Fold {fold}: complete in {elapsed_seconds / 60:.1f} minutes; "
         f"saved {len(metric_rows)} subject results",
@@ -608,7 +768,9 @@ def update_summary(args: argparse.Namespace, expected_test_subjects: int) -> Non
         "protocol_version": args.protocol_version,
         "model": "LaBraM-base full fine-tuning",
         "configuration": args.configuration,
-        "channels": ";".join(CHANNEL_CONFIGURATIONS[args.configuration]),
+        "channels": ";".join(
+            channels_for_protocol(args.protocol_version, args.configuration)
+        ),
         "seed": args.seed,
         "folds": len(list(run_dir.glob("fold_*/test_subject_metrics.csv"))),
         "test_subjects": expected_test_subjects,
@@ -647,9 +809,15 @@ def main() -> None:
     if args.protocol_version == GROUPED_CV_PROTOCOL:
         expected_folds = 5
         expected_counts = (35, 5, 10)
-    else:
+        expected_subjects = 50
+    elif args.protocol_version == LOSO_PROTOCOL:
         expected_folds = 50
         expected_counts = (44, 5, 1)
+        expected_subjects = 50
+    else:
+        expected_folds = 27
+        expected_counts = (21, 5, 1)
+        expected_subjects = 27
     if len(splits) != expected_folds:
         raise ValueError(
             f"Protocol {args.protocol_version} requires {expected_folds} folds"
@@ -679,8 +847,10 @@ def main() -> None:
             )
         }
     )
-    if len(all_subjects) != 50:
-        raise ValueError(f"Expected 50 unique subjects, found {len(all_subjects)}")
+    if len(all_subjects) != expected_subjects:
+        raise ValueError(
+            f"Expected {expected_subjects} unique subjects, found {len(all_subjects)}"
+        )
 
     device = resolve_device(args.device)
     print(f"Device: {device}", flush=True)
@@ -691,7 +861,12 @@ def main() -> None:
         f"folds={sorted(selected_folds)}",
         flush=True,
     )
-    dataset = load_dataset(args.data_root, all_subjects, args.configuration)
+    dataset = load_dataset(
+        args.data_root,
+        all_subjects,
+        args.configuration,
+        args.protocol_version,
+    )
     print(f"Loaded {dataset['labels'].size} windows", flush=True)
     for split in splits:
         if int(split["fold"]) not in selected_folds:
